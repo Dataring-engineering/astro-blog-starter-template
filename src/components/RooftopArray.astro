@@ -279,6 +279,9 @@ const vars = [
     }
     for (let c = 0; c < COLS; c++) skyline[GROUND][c] = "=";
 
+    // Drones never fly lower than this: three rows above the tallest structure.
+    const FLOOR = (skyline.findIndex((row) => row.some((ch) => ch !== " ")) - 3) * CH;
+
     let seed = 11;
     const rnd = () => {
       seed = (seed * 16807) % 2147483647;
@@ -325,10 +328,12 @@ const vars = [
           continue;
         }
         const dx = d.target.x - d.x;
-        const dy = d.target.y + 2 * CH - d.y;
-        const left = Math.hypot(dx, dy);
-        d.x += (dx / left) * d.speed * dt;
-        d.y += (dy / left) * d.speed * dt + Math.sin(state.t * 3 + d.phase) * 0.3;
+        const dy = FLOOR - d.y;
+        const left = Math.hypot(dx, dy) || 1;
+        const travel = Math.min(left, d.speed * dt);
+        d.x += (dx / left) * travel;
+        d.y = Math.min(FLOOR, d.y + (dy / left) * travel + Math.sin(state.t * 3 + d.phase) * 0.3);
+        d.holding = left < 40;
         if (left < nearestDist) {
           nearestDist = left;
           nearest = d;
@@ -339,7 +344,7 @@ const vars = [
           const bearing = Math.atan2(d.x - q.x, q.y - d.y) * DEG;
           if (Math.abs(bearing - q.ang) < HALF_ANGLE) d.heat += dt / COOK_TIME;
         }
-        if (d.heat >= 1 || left < 30) {
+        if (d.heat >= 1) {
           state.bursts.push({ x: d.x, y: d.y, age: 0 });
           d.dead = true;
         }
@@ -359,10 +364,20 @@ const vars = [
       }
 
       for (const q of dishes) {
-        const want = Math.max(-100, Math.min(100, Math.atan2(state.aim.x - q.x, q.y - state.aim.y) * DEG));
+        // A drone hovering at the floor within reach takes priority over the shared aim.
+        let aim = state.aim;
+        let best = RANGE;
+        for (const d of state.drones) {
+          const dist = Math.hypot(d.x - q.x, d.y - q.y);
+          if (d.holding && !d.dead && dist < best) {
+            best = dist;
+            aim = d;
+          }
+        }
+        const want = Math.max(-100, Math.min(100, Math.atan2(aim.x - q.x, q.y - aim.y) * DEG));
         const turn = 150 * dt;
         q.ang += Math.max(-turn, Math.min(turn, want - q.ang));
-        q.on = Math.hypot(state.aim.x - q.x, state.aim.y - q.y) < RANGE + 10;
+        q.on = Math.hypot(aim.x - q.x, aim.y - q.y) < RANGE + 10;
       }
 
       state.drones = state.drones.filter((d) => !d.dead);
